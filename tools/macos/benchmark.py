@@ -16,6 +16,7 @@ import argparse
 import csv
 import datetime as dt
 import json
+import math
 import os
 import re
 import shutil
@@ -166,7 +167,7 @@ def summarize_windows(windows: list[dict]) -> dict:
         "gpu_errors": int(max(w.get("gpu_errors", 0) for w in windows)),
         "over_100ms": int(sum(w.get("over_100ms", 0) for w in windows)),
     }
-    for key in ("p50_ms", "p95_ms", "p99_ms", "max_ms"):
+    for key in ("p50_ms", "p95_ms", "p99_ms", "max_ms", "sync_ms"):
         v = median(key)
         if v is not None:
             out[f"{key}_median"] = round(v, 3)
@@ -262,6 +263,10 @@ def inspect_log(text_or_lines, settings: dict) -> tuple[dict, list[dict]]:
                     "max_ms": float(fields.get("max_ms", 0)),
                     "over_100ms": int(float(fields.get("over_100ms", 0))),
                 }
+                if "sync_ms" in fields:
+                    sync = float(fields["sync_ms"])
+                    if math.isfinite(sync) and sync >= 0:
+                        breakdown[fields["frame"]]["sync_ms"] = sync
             except ValueError:
                 pass
     for w in windows:
@@ -579,7 +584,7 @@ def folder_name(name: str) -> str:
 
 def write_windows_csv(path: Path, windows: list[dict]) -> None:
     keys = ["frame", "at_s", "fps", "frame_ms", "gpu_ms", "upload_ms", "present_ms",
-            "p50_ms", "p95_ms", "p99_ms", "max_ms", "over_100ms", "worst_ms", "hitches", "gpu_errors"]
+            "p50_ms", "p95_ms", "p99_ms", "max_ms", "over_100ms", "worst_ms", "hitches", "gpu_errors", "sync_ms"]
     with path.open("w", newline="") as f:
         out = csv.DictWriter(f, fieldnames=keys, extrasaction="ignore")
         out.writeheader()
@@ -708,6 +713,8 @@ def main(argv: list[str] | None = None) -> int:
     if w:
         print(f"5 s windows: min {w['fps_min']:.2f}, p10 {w['fps_p10']:.2f}, median {w['fps_median']:.2f}, "
               f"mean {w['fps_mean']:.2f} fps, GPU {w['gpu_ms_mean']:.1f} ms")
+        if "sync_ms_median" in w:
+            print(f"Descriptor heap sync, median of 5 s windows: {w['sync_ms_median']:.2f} ms/frame")
         p95 = w.get("p95_ms_median")
         if p95 is not None:
             print(f"Frame times: p50 {w.get('p50_ms_median', 0):.1f}, p95 {p95:.1f}, "

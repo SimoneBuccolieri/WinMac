@@ -20,6 +20,10 @@ is `~/Library/Application Support/WinMac/Benchmarks/<scene id>/runs/<date>-<name
   `WINMAC_*` switch and `RAYS` from the environment as it is instead, and adds only what the benchmark needs.
 - A scene file needs `<file>.sig` beside it. `--unsigned` plays one of your own without a signature.
 - Compare only results with the same scene **and** version. Two equal runs differ by about 1.5 fps, so run A, B, A, B.
+- On native Metal, `sync_ms` in `windows.csv` is the elapsed CPU time per rendered frame spent synchronizing
+  descriptor heaps before submissions. `windows.sync_ms_median` in `result.json` is the median across five-second
+  windows with a measurement. Missing values stay blank in the CSV. A reduction can leave FPS unchanged when the
+  GPU is busy. Tested with logs from Apple family 7 (M1 Max) only.
 - The run gets no score when the game was paused, the route was missed or the GPU reported an error.
 
 ## The file

@@ -1,7 +1,9 @@
 # WinMac by sahib453 and the WinMac contributors, https://github.com/sahib453/WinMac. GPL-3.0-or-later, credit required: see NOTICE.
 """Synthetic tests for tools/macos/benchmark.py (no game or Wine needed)."""
 from pathlib import Path
+import csv
 import importlib.util
+import tempfile
 import unittest
 
 spec = importlib.util.spec_from_file_location("winmac_benchmark", Path(__file__).resolve().parent / "benchmark.py")
@@ -50,6 +52,21 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(result["windows"]["hitches"], 1)
         self.assertEqual(result["windows"]["p95_ms_median"], 40.0)
         self.assertEqual(result["windows"]["fps_min"], 30.0)
+
+    def test_heap_sync_matches_frames_and_ignores_missing_samples(self):
+        text = log()
+        for frame, value in [(100, "0.00"), (160, "2.50"), (220, "nan"), (280, "bad")]:
+            text = text.replace(f"breakdown frame={frame} ", f"breakdown frame={frame} sync_ms={value} ")
+        result, windows = benchmark.inspect_log(text, SETTINGS)
+        self.assertEqual(result["windows"]["sync_ms_median"], 1.25)
+        self.assertEqual(windows[3]["p95_ms"], 40.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "windows.csv"
+            benchmark.write_windows_csv(path, windows)
+            with path.open(newline="") as f:
+                self.assertEqual([row["sync_ms"] for row in csv.DictReader(f)][:5], ["0.0", "2.5", "", "", ""])
+        legacy, _ = benchmark.inspect_log(log(), SETTINGS)
+        self.assertNotIn("sync_ms_median", legacy["windows"])
 
     def test_rejects_incomplete_runs_and_gpu_errors(self):
         result, _ = benchmark.inspect_log(log(complete=False), SETTINGS)
