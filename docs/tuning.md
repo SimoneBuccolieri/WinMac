@@ -164,6 +164,14 @@ tools/macos/score-compute.py --details --frame-marker "<program name>" bench-log
 
 The first column estimates GPU milliseconds per rendered frame, counting all dispatches of each program. The marker must appear in every report in a single row with no mixed encoders. Check the dispatch counts against the frame summaries. A report boundary can fall partway through a frame.
 
+To compare one compute program across launches, use its exact name from the ranking. Tested on Apple family 7 (M1 Max) only.
+
+```bash
+tools/macos/score-compute.py --compare-program "<program name>" --reports 5 bench-logs/base.log bench-logs/trial.log
+```
+
+The change is relative to the first log. A negative percentage means less GPU time per dispatch. Each launch uses total time divided by total dispatches over the selected reports. The program must appear in every report with unmixed timings and a single DXIL fingerprint per launch. Matching fingerprints help spot settings that compiled to the same code. Turn GPU timing off for a separate rendered FPS comparison.
+
 **Default resolution** is the title's own unless `WINMAC_OUTPUT` sets it (below): 1920x1080 output in the Series S profile, 1120×624 internal rendering at Balanced (58%) on the supported build, scaled up by MetalFX temporal on native Metal. A smaller size set in the title's own saved settings leaves the output at 1920x1080.
 
 ### Compute ray measurements on the M5 Pro

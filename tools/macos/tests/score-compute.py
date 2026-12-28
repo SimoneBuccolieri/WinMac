@@ -3,7 +3,9 @@ from pathlib import Path
 import runpy
 import unittest
 
-measure = runpy.run_path(str(Path(__file__).resolve().parents[1] / "score-compute.py"))["measure"]
+scorer = runpy.run_path(str(Path(__file__).resolve().parents[1] / "score-compute.py"))
+measure = scorer["measure"]
+program_sample = scorer["program_sample"]
 START = "winmac_metal: gpu times (5 s, 1 submits)"
 
 
@@ -13,6 +15,30 @@ def row(handle, ms, mixed, calls):
 
 
 class ComputeTests(unittest.TestCase):
+    def test_compare_weighted_dispatches_and_skip_last(self):
+        log = ["compute pipeline 0xa dxil 100 bytes fnv 0000000000000001",
+               "compute pipeline made handle=0xa shaders=[compute abc]",
+               "program first seen stage=compute hash=abc program=Light",
+               START, row("0xa", 3, 0, 1), START, row("0xa", 5, 0, 3),
+               START, row("0xa", 8, 1, 2)]
+        self.assertEqual(program_sample(log, 2, "Light", 1), (("0000000000000001", "100"), 4, 2.0))
+        with self.assertRaisesRegex(ValueError, "unmixed"):
+            program_sample(log, 2, "Light")
+        with self.assertRaisesRegex(ValueError, "missing"):
+            program_sample(log, 2, "Light2")
+
+    def test_compare_rejects_missing_or_changed_binary(self):
+        name = "program first seen stage=compute hash=abc program=Light"
+        made = "compute pipeline made handle=0xa shaders=[compute abc]"
+        sample = [made, START, row("0xa", 1, 0, 2)]
+        with self.assertRaisesRegex(ValueError, "DXIL details"):
+            program_sample([name] + sample, 1, "Light")
+        log = [name]
+        for n in (1, 2):
+            log += [f"compute pipeline 0xa dxil 100 bytes fnv {n:016x}"] + sample
+        with self.assertRaisesRegex(ValueError, "multiple DXIL"):
+            program_sample(log, 2, "Light")
+
     def test_filter_and_ranking(self):
         log = [START, row("0xa", 200, 1, 20), row("0xa", 3, 0, 100), row("0xb", 5, 0, 2)]
         self.assertEqual(list(measure(log, 1))[0].split()[:4], ["203.0", "1.6917", "120", "1"])

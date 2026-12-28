@@ -7,6 +7,7 @@ Use --unmixed-only with WINMAC_METAL_GPU_TIMES=1 to keep only single-pipeline ro
 Use --by-dispatches to find high-frequency kernels independently of total time.
 Use --frame-marker with the exact name of a program dispatched once per rendered frame.
 Use --stats with WINMAC_METAL_PIPELINE_STATS=20 to print registers, spilled bytes and instructions beside each program.
+Use --compare-program NAME to compare one shader across launches against the first log.
 Use --skip-last to inspect an earlier slowdown after the game has recovered.
 """
 import argparse
@@ -24,10 +25,7 @@ METAL4_FX = {
 }
 
 
-def measure(lines, count, details=False, frame_marker=None, skip_last=0, unmixed_only=False, by_dispatches=False,
-            stats=False):
-    # Accept both the stage name and the numeric marker used by older reports.
-    frame_marker = METAL4_FX.get(frame_marker, frame_marker)
+def read_reports(lines, count, details, skip_last):
     reports = deque(maxlen=count + skip_last)
     shaders = {}
     binaries = {}
@@ -88,6 +86,37 @@ def measure(lines, count, details=False, frame_marker=None, skip_last=0, unmixed
         reports.pop()
     if not all(reports):
         raise ValueError(f"need {count} consecutive GPU reports with pipeline timings")
+    return reports, names, compiled
+
+
+def program_sample(lines, count, program, skip_last=0):
+    """Return one program's binary, total dispatches and weighted time per dispatch."""
+    reports, names, _ = read_reports(lines, count, True, skip_last)
+    binaries = set()
+    elapsed = calls = 0
+    for report in reports:
+        matched = False
+        for (shader, binary, _), duration, mixed, dispatches in report:
+            if names.get(shader) != program:
+                continue
+            if mixed or not dispatches or not binary:
+                raise ValueError(f"{program}: need unmixed dispatches with DXIL details")
+            binaries.add(binary)
+            elapsed += duration
+            calls += dispatches
+            matched = True
+        if not matched:
+            raise ValueError(f"{program}: missing from a selected report")
+    if len(binaries) != 1:
+        raise ValueError(f"{program}: multiple DXIL binaries in one launch")
+    return binaries.pop(), calls, elapsed / calls
+
+
+def measure(lines, count, details=False, frame_marker=None, skip_last=0, unmixed_only=False, by_dispatches=False,
+            stats=False):
+    # Accept both the stage name and the numeric marker used by older reports.
+    frame_marker = METAL4_FX.get(frame_marker, frame_marker)
+    reports, names, compiled = read_reports(lines, count, details, skip_last)
     total, mixed, calls, seen = Counter(), Counter(), Counter(), Counter()
     frames = 0
     for report in reports:
@@ -130,6 +159,7 @@ def measure(lines, count, details=False, frame_marker=None, skip_last=0, unmixed
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compare-program", help="exact program name, compare unmixed ms/dispatch to the first log")
     parser.add_argument("--reports", type=int, default=5)
     parser.add_argument("--skip-last", type=int, default=0, help="exclude this many recent GPU reports")
     parser.add_argument("--frame-marker", help="exact program name dispatched once per frame")
@@ -146,9 +176,28 @@ if __name__ == "__main__":
     args.details |= args.stats
     if args.skip_last < 0:
         parser.error("skip-last must be nonnegative")
+    fingerprints = {}
+    baseline = None
+    if args.compare_program:
+        if len(args.logs) < 2 or args.frame_marker or args.stats or args.by_dispatches:
+            parser.error("--compare-program needs at least two logs and no frame marker, stats or dispatch ranking")
+        print("ms/dispatch    change   dispatches   DXIL FNV            bytes  log")
     for path in args.logs:
         try:
             with path.open(errors="replace") as log:
+                if args.compare_program:
+                    binary, calls, ms = program_sample(log, args.reports, args.compare_program, args.skip_last)
+                    if baseline is None:
+                        if not ms:
+                            raise ValueError("baseline time is zero")
+                        baseline = ms
+                        change = "baseline"
+                    else:
+                        change = f"{(ms / baseline - 1) * 100:+.2f}%"
+                    same = f" (same DXIL fingerprint as {fingerprints[binary]})" if binary in fingerprints else ""
+                    fingerprints.setdefault(binary, path.name)
+                    print(f"{ms:11.4f}  {change:>8}  {calls:11}   {binary[0]}  {binary[1]:>7}  {path.name}{same}")
+                    continue
                 suffix = f" before the latest {args.skip_last}" if args.skip_last else ""
                 print(path.name, "last", args.reports, "reports" + suffix)
                 columns = "DXIL FNV           bytes    threads  " if args.details else ""
